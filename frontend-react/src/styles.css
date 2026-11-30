@@ -142,10 +142,10 @@ p {
   border-color: var(--accent);
   transform: translateY(-1px);
 }
-.google-g {
-  color: #4285f4;
-  font-weight: 850;
-  font-size: 1.1rem;
+.oauth-logo {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 .divider {
   display: flex;
@@ -670,3 +670,5 @@ textarea:focus {
     display: none;
   }
 }
+
+
