@@ -173,9 +173,22 @@ def verify_jwt(token: str, secret: str) -> dict[str, Any] | None:
         return None
 
 
+def normalize_database_url(url: str) -> str:
+    """Point SQLAlchemy at psycopg (v3), the only Postgres driver installed.
+
+    Render and Heroku hand out postgres:// or postgresql:// URLs, which SQLAlchemy
+    maps to psycopg2 by default and fails with ModuleNotFoundError.
+    """
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+
 class AuthStore:
     def __init__(self, database_url: str, *, auto_create: bool = False):
-        self.engine = create_engine(database_url, pool_pre_ping=True)
+        self.engine = create_engine(normalize_database_url(database_url), pool_pre_ping=True)
         if auto_create:
             Base.metadata.create_all(self.engine)
 
