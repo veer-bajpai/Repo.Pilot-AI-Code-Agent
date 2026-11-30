@@ -1,8 +1,0 @@
-.git
-.env
-.env.*
-data
-**/node_modules
-frontend-react/dist
-**/__pycache__
-**/.pytest_cache
