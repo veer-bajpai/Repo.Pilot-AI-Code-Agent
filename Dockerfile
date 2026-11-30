@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend ./backend
 COPY --from=web-build /web/dist ./frontend
 COPY run.py .
+COPY alembic.ini .
 
 # Run as an unprivileged user; /data holds the database and cloned workspaces.
 RUN useradd --create-home --uid 10001 app \
