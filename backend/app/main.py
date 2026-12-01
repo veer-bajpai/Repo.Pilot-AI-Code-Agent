@@ -414,10 +414,13 @@ def create_app(settings: Settings | None = None, llm_factory: Callable = default
             "ai_available": ai_enabled, "public_mode": settings.public_mode, "auth_required": settings.auth_required,
             "allow_local_paths": settings.allow_local_paths, "allowed_hosts": list(settings.allowed_git_hosts),
             "git_available": gitops.git_available(),
+            "approval_modes": ["ask", "auto", *(["agent"] if settings.agent_mode_enabled else [])],
+            "agent_mode_enabled": settings.agent_mode_enabled, "auto_verify": settings.auto_verify,
             "limits": {"max_steps": settings.max_steps, "max_cost_usd": settings.max_cost_usd,
                        "max_files_changed": settings.max_files_changed, "max_changed_lines": settings.max_changed_lines,
                        "test_timeout_s": settings.test_timeout_s, "auto_confidence_threshold": settings.auto_confidence_threshold,
-                       "sessions_per_owner": settings.sessions_per_owner, "runs_per_ip_per_hour": settings.runs_per_ip_per_hour},
+                       "sessions_per_owner": settings.sessions_per_owner, "runs_per_ip_per_hour": settings.runs_per_ip_per_hour,
+                       "max_verify_rounds": settings.max_verify_rounds},
         }
 
     @app.get("/api/ai/status")
@@ -474,6 +477,9 @@ def create_app(settings: Settings | None = None, llm_factory: Callable = default
     @app.post("/api/sessions/{sid}/runs", status_code=201)
     def start_run(sid: str, body: RunIn, request: Request):
         session = own_session(sid, request)
+        agent_mode = body.approval_mode == "agent"
+        if agent_mode and not settings.agent_mode_enabled:
+            raise HTTPException(403, "Autonomous agent mode is disabled on this server.")
         is_demo = session["kind"] == "demo"
         mode = body.mode or ("simulated" if is_demo else "live")
         if mode not in ("live", "simulated"):
@@ -490,10 +496,12 @@ def create_app(settings: Settings | None = None, llm_factory: Callable = default
             runner.check_live_budget()
             run_limiter.check("run:" + ip)
             llm = make_llm()
-        allow_tests_override = None
+        # Autonomous mode needs the tests to run so it can find and fix errors; allow them for this run.
+        allow_tests_override = True if agent_mode else None
         if auth_store:
             user = current_user(request)
-            allow_tests_override = (not settings.public_mode) or session["kind"] == "demo" or user.plan == "paid"
+            if not agent_mode:
+                allow_tests_override = (not settings.public_mode) or session["kind"] == "demo" or user.plan == "paid"
             limit = settings.paid_monthly_runs if user.plan == "paid" else settings.free_monthly_runs
             concurrent_limit = settings.paid_concurrent_runs if user.plan == "paid" else settings.free_concurrent_runs
             if db.active_runs_for_owner(user.id) >= concurrent_limit:

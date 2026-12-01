@@ -152,7 +152,24 @@ def parse_test_command(command: str) -> list[str]:
         return [sys.executable, "-m", "unittest", *check_args(tokens[3:])]
     if head == "npm" and tokens[1:] in (["test"], ["run", "test"], ["t"]):
         return ["npm", "test"]
-    if head in ("yarn", "pnpm") and tokens[1:] in (["test"], ["run", "test"]):
+    # Linters / static analysis: read-only error detection, same strict argument rules.
+    if head == "ruff" and tokens[1:2] == ["check"]:
+        return ["ruff", "check", *check_args(tokens[2:])]
+    if head == "flake8":
+        return ["flake8", *check_args(tokens[1:])]
+    if head in ("python", "python3", "py") and tokens[1:3] == ["-m", "flake8"]:
+        return [sys.executable, "-m", "flake8", *check_args(tokens[3:])]
+    if head == "eslint":
+        return ["eslint", *check_args(tokens[1:])]
+    if head == "tsc":
+        if tokens[1:2] == ["--noEmit"]:
+            return ["tsc", "--noEmit", *check_args(tokens[2:])]
+        return ["tsc", "--noEmit", *check_args(tokens[1:])]
+    if head == "go" and tokens[1:2] == ["vet"]:
+        return ["go", "vet", *check_args(tokens[2:])]
+    if head == "cargo" and tokens[1:2] == ["clippy"]:
+        return ["cargo", "clippy", *check_args(tokens[2:])]
+    if head in ("npm", "yarn", "pnpm") and tokens[1:] in (["test"], ["run", "test"]):
         return [head, "test"]
     if head == "go" and tokens[1:2] == ["test"]:
         return ["go", "test", *check_args(tokens[2:])]
@@ -165,8 +182,9 @@ def parse_test_command(command: str) -> list[str]:
     if head == "make" and tokens[1:] == ["test"]:
         return ["make", "test"]
     raise Refusal(
-        "only recognised test runners are allowed (pytest, python -m pytest, python -m unittest, "
-        "npm/yarn/pnpm test, go test, cargo test, mvn test, gradle test, make test)"
+        "only recognised test runners and linters are allowed (pytest, python -m pytest, python -m unittest, "
+        "npm/yarn/pnpm test, go test, cargo test, mvn test, gradle test, make test, "
+        "ruff check, flake8, eslint, tsc --noEmit, go vet, cargo clippy)"
     )
 
 
@@ -192,7 +210,12 @@ class Decision:
 def approval_policy(
     *, kind: str, mode: str, confidence: float | None, protected: bool, threshold: float
 ) -> Decision:
-    """Decide whether a human must approve. kind: 'edit' | 'test'."""
+    """Decide whether a human must approve. kind: 'edit' | 'test'. mode: 'ask' | 'auto' | 'agent'."""
+    if mode == "agent":
+        # Fully autonomous: the agent applies edits and runs tests without stopping for a
+        # human. Hard Refusals (secrets, path escapes, non-allowlisted commands, budgets)
+        # still apply and are enforced before this policy is consulted.
+        return Decision(False, "autonomous agent mode: no approval gate")
     if mode != "auto":
         return Decision(True, "approval mode: ask every time")
     if kind == "test":

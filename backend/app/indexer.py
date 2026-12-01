@@ -207,6 +207,45 @@ def detect_test_command(root: Path) -> str | None:
     return None
 
 
+def _mentions(root: Path, *needles: str) -> bool:
+    """True if any of the repo's dependency/config files mention one of `needles`."""
+    candidates = list(root.glob("requirements*.txt")) + [root / n for n in ("pyproject.toml", "setup.cfg", "Pipfile")]
+    for path in candidates:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace").lower()
+        except OSError:
+            continue
+        if any(n in text for n in needles):
+            return True
+    return False
+
+
+def detect_lint_command(root: Path) -> str | None:
+    """Best-effort lint/static-analysis command for the repo. Only returns commands the
+    guardrail allowlist accepts, so the agent can actually run them."""
+    pkg = root / "package.json"
+    if pkg.is_file():
+        try:
+            data = json.loads(pkg.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        if (root / "tsconfig.json").is_file():
+            return "tsc --noEmit"
+        if "eslint" in (data.get("devDependencies") or {}) or "eslint" in (data.get("dependencies") or {}) \
+                or any((root / f).exists() for f in (".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json",
+                                                     "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs")):
+            return "eslint ."
+    if (root / "ruff.toml").is_file() or (root / ".ruff.toml").is_file() or _mentions(root, "ruff"):
+        return "ruff check ."
+    if _mentions(root, "flake8") or (root / ".flake8").is_file() or (root / "setup.cfg").is_file():
+        return "flake8"
+    if (root / "go.mod").is_file():
+        return "go vet ./..."
+    if (root / "Cargo.toml").is_file():
+        return "cargo clippy"
+    return None
+
+
 def analyze_repo(root: Path) -> dict:
     langs: Counter = Counter()
     files = 0
@@ -214,4 +253,5 @@ def analyze_repo(root: Path) -> dict:
         files += 1
         langs[LANG_BY_EXT.get(Path(rel).suffix.lower(), "Other")] += 1
     top = [{"language": k, "files": v} for k, v in langs.most_common(5) if k != "Other"]
-    return {"files": files, "languages": top, "test_command": detect_test_command(root)}
+    return {"files": files, "languages": top, "test_command": detect_test_command(root),
+            "lint_command": detect_lint_command(root)}

@@ -31,4 +31,5 @@ def run_agent_job(run_id: str, session_id: str, task: str, mode: str, llm_kind: 
         llm = ScriptedLLM(DEMOS[session["analysis"]["demo_id"]].script)
     else:
         llm = GeminiLLM(settings.gemini_api_key, settings.model, thinking_level=settings.thinking_level)
-    runner._run_thread(run_id, session, task, mode, llm, allow_tests=not settings.public_mode or session["kind"] == "demo")
+    allow_tests = mode == "agent" or not settings.public_mode or session["kind"] == "demo"
+    runner._run_thread(run_id, session, task, mode, llm, allow_tests=allow_tests)

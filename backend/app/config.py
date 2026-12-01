@@ -109,6 +109,12 @@ class Settings:
     paid_concurrent_runs: int = 5
     queue_enabled: bool = False
     admin_emails: tuple[str, ...] = ()
+    # Autonomy: an "agent" run edits and runs tests without stopping for approval (hard guardrails
+    # still apply). auto_verify re-runs the tests/linter after the agent says it is done and feeds
+    # any failures back so it keeps fixing, up to max_verify_rounds times.
+    agent_mode_enabled: bool = True
+    auto_verify: bool = True
+    max_verify_rounds: int = 3
 
 
 def load_settings() -> Settings:
@@ -178,4 +184,7 @@ def load_settings() -> Settings:
         paid_concurrent_runs=int(_num("PAID_CONCURRENT_RUNS", 5)),
         queue_enabled=_bool("QUEUE_ENABLED", False),
         admin_emails=_list("ADMIN_EMAILS", ""),
+        agent_mode_enabled=_bool("AGENT_MODE_ENABLED", True),
+        auto_verify=_bool("AUTO_VERIFY", True),
+        max_verify_rounds=int(_num("MAX_VERIFY_ROUNDS", 3)),
     )

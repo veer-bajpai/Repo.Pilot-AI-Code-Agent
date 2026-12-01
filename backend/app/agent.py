@@ -27,6 +27,19 @@ Rules:
 - If tests cannot run (for example a missing dependency), say so in your summary rather than claiming success.
 - When done, call finish with a short summary: what changed, how you verified it, and anything uncertain."""
 
+AUTONOMOUS_PROMPT = """You are running in autonomous mode: no human reviews your work before it is applied.
+
+Work end to end on your own:
+- Investigate the code, make a short plan, then make the smallest correct change.
+- Run the repository's tests and any detected linter yourself and keep iterating until they pass.
+- When you believe you are done, call finish. The system will also run the checks automatically and
+  send the results straight back to you, so if anything still fails you will get another turn to fix it.
+- Never claim success without evidence. If a check cannot pass because of an environment limitation
+  (for example a missing dependency), say so plainly in your summary instead of editing dependency files.
+- Some things are still refused outright and must not be worked around: secrets/credential files, CI
+  and dependency manifests, paths outside the repository, commands that are not tests or linters, and
+  the run's size/cost budgets."""
+
 MAX_ARG_PREVIEW = 1500
 
 
@@ -59,7 +72,8 @@ class Agent:
     def __init__(self, *, llm, toolbox: ToolBox, settings: Settings, task: str, mode: str, repo_name: str,
                  emit: Callable[[str, dict], None],
                  gate: Callable[[Action, dict, str], tuple[bool, str]],
-                 is_cancelled: Callable[[], bool]):
+                 is_cancelled: Callable[[], bool],
+                 lint_command: str | None = None):
         self.llm = llm
         self.box = toolbox
         self.settings = settings
@@ -69,20 +83,23 @@ class Agent:
         self.emit = emit
         self.gate = gate
         self.is_cancelled = is_cancelled
+        self.lint_command = lint_command
         self.steps = 0
         self.tokens_in = 0
         self.tokens_out = 0
         self.cost = 0.0
+        self.verify_rounds = 0
         self.finished_summary: str | None = None
 
     # ------------------------------------------------------------------
     def run(self) -> AgentResult:
         s = self.settings
         test_cmd = self.box.default_test_command or "none detected"
-        messages: list[dict] = [{
-            "role": "user",
-            "content": f"Repository: {self.repo_name}\nDetected test command: {test_cmd}\n\nTask:\n{self.task}",
-        }]
+        lines = [f"Repository: {self.repo_name}", f"Detected test command: {test_cmd}"]
+        if self.lint_command:
+            lines.append(f"Detected lint command: {self.lint_command}")
+        lines += ["", "Task:", self.task]
+        messages: list[dict] = [{"role": "user", "content": "\n".join(lines)}]
         nudges = 0
         try:
             while True:
@@ -94,7 +111,7 @@ class Agent:
                     return self._result("budget_exceeded", error=f"Cost budget reached (${s.max_cost_usd:.2f}, estimated).")
                 self._compact(messages)
                 try:
-                    resp = self.llm.complete(SYSTEM_PROMPT, messages, TOOL_SCHEMAS)
+                    resp = self.llm.complete(self._system_prompt(), messages, TOOL_SCHEMAS)
                 except LLMError as exc:
                     return self._result("failed", error=str(exc))
                 self.steps += 1
@@ -133,9 +150,54 @@ class Agent:
                     results.append({"type": "tool_result", "tool_use_id": call.id, "content": output})
                 messages.append({"role": "user", "content": results})
                 if done:
+                    feedback = self._auto_verify()
+                    if feedback is not None:
+                        messages.append({"role": "user", "content": feedback})
+                        continue
                     return self._result("completed", summary=self.finished_summary or "")
         except Cancelled:
             return self._result("cancelled", error="Cancelled by user.")
+
+    # ------------------------------------------------------------------
+    def _system_prompt(self) -> str:
+        return SYSTEM_PROMPT + ("\n\n" + AUTONOMOUS_PROMPT if self.mode == "agent" else "")
+
+    def _auto_verify(self) -> str | None:
+        """In autonomous mode, run the tests (and linter) after the model says it is done.
+        Returns None when the change looks good or nothing can be checked; otherwise returns a
+        message to feed back to the model so it keeps fixing. Bounded by max_verify_rounds."""
+        s = self.settings
+        if self.mode != "agent" or not s.auto_verify:
+            return None
+        has_tests = self.box.allow_tests and bool(self.box.default_test_command)
+        has_lint = self.box.allow_tests and bool(self.lint_command)
+        if not (has_tests or has_lint):
+            return None
+        if self.verify_rounds >= s.max_verify_rounds:
+            self.emit("auto_verify", {"round": self.verify_rounds, "status": "exhausted",
+                                      "message": f"Automatic verification stopped after {s.max_verify_rounds} rounds."})
+            return None
+        self.verify_rounds += 1
+        self.emit("auto_verify", {"round": self.verify_rounds, "status": "running",
+                                  "test_command": self.box.default_test_command, "lint_command": self.lint_command})
+        problems: list[str] = []
+        tests_ok = True
+        if has_tests:
+            output = self._dispatch("run_tests", {})
+            tests_ok = self.box.last_tests_passed is True
+            if not tests_ok:
+                problems.append(f"The tests are still failing:\n{output}")
+        if has_lint:
+            output = self._dispatch("run_tests", {"command": self.lint_command})
+            if self.box.last_tests_passed is not True:
+                problems.append(f"The linter ({self.lint_command}) reported problems:\n{output}")
+        self.emit("auto_verify", {"round": self.verify_rounds, "status": "passed" if not problems else "failed",
+                                  "tests_passed": tests_ok, "problems": len(problems)})
+        if not problems:
+            return None
+        return ("Automatic verification of your change failed. Fix the problems below, then call finish again.\n"
+                "If a failure is an environment limitation (such as a missing dependency), explain that in your "
+                "summary instead of editing dependency files.\n\n" + "\n\n".join(problems))
 
     # ------------------------------------------------------------------
     def _dispatch(self, name: str, args: dict) -> str:

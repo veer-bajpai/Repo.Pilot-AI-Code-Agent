@@ -1,17 +1,25 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  AlertTriangle,
+  Ban,
+  Bot,
   Check,
   ChevronRight,
   Code2,
+  ListChecks,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
   Plus,
   Send,
   ShieldCheck,
   Sparkles,
   Sun,
+  Terminal,
   X,
+  Zap,
+  type LucideIcon,
 } from "lucide-react";
 import "./styles.css";
 
@@ -56,7 +64,7 @@ type User = {
   plan: string;
   email_verified: boolean;
 };
-type Demo = { id: string; name: string; task: string; description?: string };
+type Demo = { id: string; title: string; task: string; description?: string };
 type Session = {
   id: string;
   name: string;
@@ -79,6 +87,48 @@ type Run = {
   diff?: string;
 };
 type Event = { id: number; kind: string; data: Record<string, any> };
+type ApprovalMode = "ask" | "auto" | "agent";
+type Config = {
+  demos: Demo[];
+  approval_modes?: ApprovalMode[];
+  agent_mode_enabled?: boolean;
+  auto_verify?: boolean;
+  limits?: { max_verify_rounds?: number };
+};
+
+const MODE_INFO: {
+  id: ApprovalMode;
+  label: string;
+  hint: string;
+  Icon: LucideIcon;
+}[] = [
+  {
+    id: "ask",
+    label: "Ask",
+    hint: "Every edit and test waits for your approval.",
+    Icon: ShieldCheck,
+  },
+  {
+    id: "auto",
+    label: "Auto",
+    hint: "Confident edits apply automatically; sensitive files still ask.",
+    Icon: Zap,
+  },
+  {
+    id: "agent",
+    label: "Agent",
+    hint: "Fully autonomous — edits, runs tests and fixes errors on its own.",
+    Icon: Bot,
+  },
+];
+
+const TERMINAL_STATUSES = [
+  "completed",
+  "failed",
+  "cancelled",
+  "budget_exceeded",
+  "interrupted",
+];
 
 async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
@@ -130,13 +180,14 @@ function AuthScreen({ onAuth }: { onAuth: (user: User) => void }) {
     <main className="auth-shell">
       <section className="auth-card">
         <Logo />
-        <p className="eyebrow">YOUR CODE, WITH A SECOND SET OF EYES</p>
+        <p className="eyebrow">YOUR CODE, WITH AN AUTONOMOUS COPILOT</p>
         <h1>
           {mode === "login" ? "Welcome back." : "Start building with clarity."}
         </h1>
         <p className="auth-copy">
-          RepoPilot turns repository work into a reviewable conversation. Every
-          edit stays behind your approval.
+          RepoPilot is an autonomous coding agent. Point it at a repository,
+          describe the change, and it investigates, edits, runs your tests and
+          fixes what breaks — with guardrails you control.
         </p>
         <div className="oauth-row">
           <a className="oauth" href="/api/auth/oauth/google">
@@ -221,9 +272,123 @@ function AuthScreen({ onAuth }: { onAuth: (user: User) => void }) {
   );
 }
 
+type Meta = { Icon: LucideIcon; title: string; body: string; tone?: string };
+
+function eventMeta(e: Event): Meta {
+  const d = e.data || {};
+  switch (e.kind) {
+    case "run_started":
+      return { Icon: Sparkles, title: "Run started", body: d.task || "" };
+    case "plan":
+      return {
+        Icon: ListChecks,
+        title: "Plan",
+        body: (d.steps || []).join("  ·  "),
+      };
+    case "message":
+      return { Icon: MessageSquare, title: "Working notes", body: d.text || "" };
+    case "tool_call":
+      return {
+        Icon: Terminal,
+        title: "Tool · " + d.tool,
+        body: d.args ? JSON.stringify(d.args, null, 0) : "",
+      };
+    case "tool_result":
+      return {
+        Icon: d.ok ? Check : AlertTriangle,
+        title: "Result · " + d.tool,
+        body: String(d.output || "").slice(0, 800),
+        tone: d.ok ? "" : "warn",
+      };
+    case "auto_approved":
+      return {
+        Icon: Zap,
+        title: "Auto-approved · " + d.tool,
+        body: d.reason || "",
+      };
+    case "refused":
+      return {
+        Icon: Ban,
+        title: "Refused · " + d.tool,
+        body: d.reason || "",
+        tone: "warn",
+      };
+    case "auto_verify": {
+      const round = d.round ?? "?";
+      if (d.status === "running")
+        return {
+          Icon: Terminal,
+          title: `Verifying · round ${round}`,
+          body: [d.test_command, d.lint_command].filter(Boolean).join("  ·  "),
+        };
+      if (d.status === "passed")
+        return {
+          Icon: Check,
+          title: `Checks passed · round ${round}`,
+          body: "Tests and linter are green.",
+          tone: "ok",
+        };
+      if (d.status === "failed")
+        return {
+          Icon: AlertTriangle,
+          title: `Checks failed · round ${round}`,
+          body: `${d.problems ?? "Some"} problem(s) sent back to the agent to fix.`,
+          tone: "warn",
+        };
+      return {
+        Icon: Ban,
+        title: "Verification stopped",
+        body: d.message || "",
+      };
+    }
+    case "approval_requested":
+      return {
+        Icon: ShieldCheck,
+        title: "Approval needed · " + d.tool,
+        body: d.reason || "",
+      };
+    case "approval_decided":
+      return {
+        Icon: d.approved ? Check : X,
+        title: d.approved ? "Approved" : "Rejected",
+        body: d.note || "",
+      };
+    default:
+      return {
+        Icon: Check,
+        title: e.kind.replaceAll("_", " "),
+        body: d.summary || d.task || d.tool || d.message || "",
+      };
+  }
+}
+
+function EventRow({ event }: { event: Event }) {
+  const { Icon, title, body, tone } = eventMeta(event);
+  const bodyIsBlock = body.includes("\n") || body.length > 160;
+  return (
+    <div className={tone ? `event-card ${tone}` : "event-card"}>
+      <div className="event-icon">
+        <Icon size={16} />
+      </div>
+      <div className="event-body">
+        <strong>{title}</strong>
+        {body &&
+          (bodyIsBlock ? (
+            <pre>{body}</pre>
+          ) : (
+            <p>{body}</p>
+          ))}
+      </div>
+    </div>
+  );
+}
+
 function App({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [demos, setDemos] = useState<Demo[]>([]);
+  const [modes, setModes] = useState<ApprovalMode[]>(["ask", "auto"]);
+  const [approvalMode, setApprovalMode] = useState<ApprovalMode>("ask");
+  const [autoVerify, setAutoVerify] = useState(true);
   const [active, setActive] = useState<Session | null>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [events, setEvents] = useState<Event[]>([]);
@@ -233,16 +398,24 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [notice, setNotice] = useState("");
   const [dark, setDark] = useState(localStorage.getItem("rp-theme") === "dark");
   const [mobile, setMobile] = useState(false);
+  const lastEventId = useRef(0);
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     localStorage.setItem("rp-theme", dark ? "dark" : "light");
   }, [dark]);
   useEffect(() => {
-    api<{ demos: Demo[] }>("/api/config")
-      .then((c) => setDemos(c.demos))
+    api<Config>("/api/config")
+      .then((c) => {
+        setDemos(c.demos);
+        if (c.approval_modes?.length) setModes(c.approval_modes);
+        if (typeof c.auto_verify === "boolean") setAutoVerify(c.auto_verify);
+      })
       .catch(() => {});
     loadSessions();
   }, []);
+  useEffect(() => {
+    if (!modes.includes(approvalMode)) setApprovalMode("ask");
+  }, [modes, approvalMode]);
   async function loadSessions() {
     const list = await api<Session[]>("/api/sessions");
     setSessions(list);
@@ -274,12 +447,14 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
     setBusy(true);
     setNotice("");
     setEvents([]);
+    setRun(null);
+    lastEventId.current = 0;
     try {
       const r = await api<Run>(`/api/sessions/${active.id}/runs`, {
         method: "POST",
         body: JSON.stringify({
           task,
-          approval_mode: "ask",
+          approval_mode: approvalMode,
           mode: active.kind === "demo" ? "simulated" : "live",
         }),
       });
@@ -295,20 +470,14 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
     const loop = async () => {
       try {
         const data = await api<{ run: Run; events: Event[] }>(
-          `/api/runs/${id}/events?after=${events.at(-1)?.id || 0}`,
+          `/api/runs/${id}/events?after=${lastEventId.current}`,
         );
         setRun(data.run);
-        if (data.events.length) setEvents((prev) => [...prev, ...data.events]);
-        if (
-          ![
-            "completed",
-            "failed",
-            "cancelled",
-            "budget_exceeded",
-            "interrupted",
-          ].includes(data.run.status)
-        )
-          setTimeout(loop, 900);
+        if (data.events.length) {
+          lastEventId.current = data.events[data.events.length - 1].id;
+          setEvents((prev) => [...prev, ...data.events]);
+        }
+        if (!TERMINAL_STATUSES.includes(data.run.status)) setTimeout(loop, 900);
       } catch (e) {
         setNotice(e instanceof Error ? e.message : "Run polling stopped");
       }
@@ -331,6 +500,8 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
           d.data.approval_id === e.data.approval_id,
       ),
   );
+  const activeInfo = MODE_INFO.find((m) => m.id === approvalMode)!;
+  const liveModes = MODE_INFO.filter((m) => modes.includes(m.id));
   return (
     <div className="app-shell">
       <aside className={mobile ? "sidebar open" : "sidebar"}>
@@ -434,22 +605,22 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
               <div className="empty-mark">
                 <Sparkles size={27} />
               </div>
-              <p className="eyebrow">REPOPILOT WORKSPACE</p>
+              <p className="eyebrow">REPOPILOT AGENT</p>
               <h1>
-                Make the next change
+                Describe the change.
                 <br />
-                <em>easy to review.</em>
+                <em>Watch it get done.</em>
               </h1>
               <p>
-                Bring a public repository or choose a demo. RepoPilot will
-                inspect it, propose a path, and wait before every consequential
-                action.
+                Bring a public repository or choose a demo. RepoPilot inspects
+                it, makes the change, runs your tests and keeps fixing errors
+                until the checks are green.
               </p>
               <div className="quick-actions">
                 {demos.slice(0, 3).map((d) => (
                   <button key={d.id} onClick={() => add({ demo: d.id })}>
                     <Sparkles size={15} />
-                    {d.name}
+                    {d.title}
                   </button>
                 ))}
               </div>
@@ -458,39 +629,18 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
             <>
               <div className="welcome-message">
                 <div className="message-icon">
-                  <ShieldCheck size={17} />
+                  <Bot size={17} />
                 </div>
                 <div>
                   <strong>Ready when you are.</strong>
                   <p>
                     {active.name} is loaded. Describe the change you want the
-                    agent to investigate.
+                    agent to make.
                   </p>
                 </div>
               </div>
               {events.map((e) => (
-                <div className="event-card" key={e.id}>
-                  <div className="event-icon">
-                    {e.kind === "approval_requested" ? (
-                      <ShieldCheck size={16} />
-                    ) : (
-                      <Check size={16} />
-                    )}
-                  </div>
-                  <div>
-                    <strong>{e.kind.replaceAll("_", " ")}</strong>
-                    <p>
-                      {e.data.summary ||
-                        e.data.task ||
-                        e.data.tool ||
-                        e.data.message ||
-                        "Agent activity recorded."}
-                    </p>
-                    {e.kind === "approval_requested" && (
-                      <pre>{e.data.preview}</pre>
-                    )}
-                  </div>
-                </div>
+                <EventRow event={e} key={e.id} />
               ))}
               {pending && (
                 <div className="approval-card">
@@ -520,52 +670,78 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
                   </div>
                 </div>
               )}
-              {run &&
-                [
-                  "completed",
-                  "failed",
-                  "cancelled",
-                  "budget_exceeded",
-                  "interrupted",
-                ].includes(run.status) && (
-                  <div
-                    className={
-                      run.status === "completed"
-                        ? "result-card success"
-                        : "result-card"
-                    }
-                  >
-                    <div className="result-icon">
-                      {run.status === "completed" ? (
-                        <Check size={19} />
-                      ) : (
-                        <X size={19} />
-                      )}
-                    </div>
-                    <div>
-                      <strong>
-                        {run.status === "completed"
-                          ? "Run complete"
-                          : "Run " + run.status}
-                      </strong>
-                      <p>{run.summary || run.error}</p>
-                      <small>
-                        {run.cost_usd
-                          ? `$${run.cost_usd.toFixed(4)} estimated · `
-                          : ""}
-                        {run.tests_passed == null
-                          ? "Tests not run"
-                          : run.tests_passed
-                            ? "Tests passed"
-                            : "Tests failed"}
-                      </small>
-                    </div>
+              {run && TERMINAL_STATUSES.includes(run.status) && (
+                <div
+                  className={
+                    run.status === "completed"
+                      ? "result-card success"
+                      : "result-card"
+                  }
+                >
+                  <div className="result-icon">
+                    {run.status === "completed" ? (
+                      <Check size={19} />
+                    ) : (
+                      <X size={19} />
+                    )}
                   </div>
-                )}
+                  <div>
+                    <strong>
+                      {run.status === "completed"
+                        ? "Run complete"
+                        : "Run " + run.status.replaceAll("_", " ")}
+                    </strong>
+                    <p>{run.summary || run.error}</p>
+                    <small>
+                      {run.cost_usd
+                        ? `$${run.cost_usd.toFixed(4)} estimated · `
+                        : ""}
+                      {run.tests_passed == null
+                        ? "Tests not run"
+                        : run.tests_passed
+                          ? "Tests passed"
+                          : "Tests failed"}
+                    </small>
+                    {run.diff && (
+                      <details className="diff">
+                        <summary>View diff</summary>
+                        <pre>{run.diff}</pre>
+                      </details>
+                    )}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </section>
         <footer className="composer-wrap">
+          {active && (
+            <div className="mode-row">
+              <span className="mode-label">Autonomy</span>
+              <div className="mode-switch" role="tablist" aria-label="Autonomy level">
+                {liveModes.map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    role="tab"
+                    aria-selected={approvalMode === id}
+                    className={
+                      approvalMode === id ? "mode-option active" : "mode-option"
+                    }
+                    onClick={() => setApprovalMode(id)}
+                  >
+                    <Icon size={14} />
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <span className="mode-hint">
+                {activeInfo.hint}
+                {approvalMode === "agent" && autoVerify
+                  ? " Auto-verifies and fixes failures."
+                  : ""}
+              </span>
+            </div>
+          )}
           {!active ? (
             <div className="repo-entry">
               <input
@@ -602,7 +778,7 @@ function App({ user, onLogout }: { user: User; onLogout: () => void }) {
             </div>
           )}
           <div className="composer-note">
-            <span>Every edit is approval-gated.</span>
+            <span>{activeInfo.hint}</span>
             <span>RepoPilot may send read code to Gemini.</span>
           </div>
         </footer>

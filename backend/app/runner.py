@@ -217,8 +217,10 @@ class Runner:
             raise RunnerError("Describe the task in a sentence or two.", 422)
         if len(task) > 4000:
             raise RunnerError("The task description is too long (4000 characters max).", 422)
-        if mode not in ("ask", "auto"):
-            raise RunnerError("approval_mode must be 'ask' or 'auto'", 422)
+        if mode not in ("ask", "auto", "agent"):
+            raise RunnerError("approval_mode must be 'ask', 'auto' or 'agent'", 422)
+        if mode == "agent" and not self.settings.agent_mode_enabled:
+            raise RunnerError("Autonomous agent mode is disabled on this server.", 403)
         if llm_kind == "live":
             self.check_live_budget()
         with self._lock:
@@ -230,7 +232,7 @@ class Runner:
             self._session_run[sid] = run["id"]
             self._cancel[run["id"]] = threading.Event()
         allow_tests = allow_tests_override if allow_tests_override is not None else ((not self.settings.public_mode) or session["kind"] == "demo")
-        if self.settings.queue_enabled and mode == "auto":
+        if self.settings.queue_enabled and mode in ("auto", "agent"):
             from .queue import enqueue_run
             enqueue_run(run["id"], sid, task, mode, llm_kind)
         else:
@@ -257,7 +259,8 @@ class Runner:
                                  "test_command": box.default_test_command})
             agent = Agent(llm=llm, toolbox=box, settings=self.settings, task=task, mode=mode, repo_name=session["name"],
                           emit=emit, gate=lambda a, args, why: self._gate(run_id, a, args, why, emit),
-                          is_cancelled=lambda: self._cancel[run_id].is_set())
+                          is_cancelled=lambda: self._cancel[run_id].is_set(),
+                          lint_command=(session.get("analysis") or {}).get("lint_command"))
             result = agent.run()
             diff = gitops.diff_since(repo, session["base_commit"])
             self.db.update_run(

@@ -549,6 +549,94 @@ textarea:focus {
   color: var(--success);
   background: color-mix(in srgb, var(--success) 15%, transparent);
 }
+.event-card.warn .event-icon {
+  color: #a84f42;
+  background: #f7e1d9;
+}
+.event-card.ok .event-icon {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+}
+.event-body {
+  min-width: 0;
+  flex: 1;
+}
+.event-body strong {
+  font-size: 0.88rem;
+}
+.event-body pre {
+  max-height: 210px;
+}
+.diff {
+  margin-top: 12px;
+}
+.diff summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.diff pre {
+  overflow: auto;
+  white-space: pre-wrap;
+  margin: 10px 0 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font:
+    0.73rem/1.55 ui-monospace,
+    monospace;
+  max-height: 340px;
+}
+.mode-row {
+  width: min(850px, 100%);
+  margin: 0 auto 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mode-label {
+  color: var(--muted);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+.mode-switch {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.mode-option {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 11px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 750;
+}
+.mode-option:hover {
+  color: var(--ink);
+}
+.mode-option.active {
+  color: #fffaf6;
+  background: var(--accent);
+}
+.mode-hint {
+  color: var(--muted);
+  font-size: 0.72rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .composer-wrap {
   position: fixed;
   bottom: 0;
